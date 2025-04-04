@@ -9,8 +9,9 @@ DEFAULT_CONFIG = {
     "HA_URL": "http://192.168.100.75:8123",
     "HA_TOKEN": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJhMTJjODNmZmY2YWM0ZTQ2OWE1ZjE1OWIzY2RiN2ZlYyIsImlhdCI6MTc0Mzc0MDI2OSwiZXhwIjoyMDU5MTAwMjY5fQ.s_IXEWBwWR8RDhOV2vEOtdyTchjo_HwPVcs6muTvty4",
     "CAMERA_ENTITY_ID": "camera.esp32_cam_stream",
-    "SWITCH_ENTITY_ID": "switch.esp8266maingate"
+    "SWITCH_ENTITY_ID": "switch.espcontrolpanel_gate_remote"
 }
+
 
 # Try to load saved configuration
 CONFIG_FILE = "ha_esp32_config.json"
@@ -42,6 +43,14 @@ def main(page: ft.Page):
     # State variables
     switch_state = False
     last_update = "Never"
+    is_connected = False
+    
+    # Connection status icon
+    connection_icon = ft.Icon(
+        name=ft.icons.CLOUD_OFF,
+        color=ft.colors.RED,
+        tooltip="Disconnected from Home Assistant"
+    )
     
     # Configuration dialog controls
     ha_url_field = ft.TextField(
@@ -79,6 +88,7 @@ def main(page: ft.Page):
         save_config()
         close_settings_dlg(e)
         # Refresh with new settings
+        check_connection()
         get_switch_state()
         refresh_camera(None)
     
@@ -112,12 +122,38 @@ def main(page: ft.Page):
             "Content-Type": "application/json",
         }
     
+    def check_connection():
+        nonlocal is_connected
+        try:
+            response = requests.get(
+                f"{current_config['HA_URL']}/api/",
+                headers=get_headers(),
+                timeout=5
+            )
+            if response.status_code == 200:
+                is_connected = True
+                connection_icon.name = ft.icons.CLOUD
+                connection_icon.color = ft.colors.GREEN
+                connection_icon.tooltip = "Connected to Home Assistant"
+            else:
+                is_connected = False
+                connection_icon.name = ft.icons.CLOUD_OFF
+                connection_icon.color = ft.colors.RED
+                connection_icon.tooltip = f"Connection error: {response.status_code}"
+        except Exception as ex:
+            is_connected = False
+            connection_icon.name = ft.icons.CLOUD_OFF
+            connection_icon.color = ft.colors.RED
+            connection_icon.tooltip = f"Connection error: {str(ex)}"
+        page.update()
+    
     def get_switch_state():
         nonlocal switch_state, last_update
         try:
             response = requests.get(
                 f"{current_config['HA_URL']}/api/states/{current_config['SWITCH_ENTITY_ID']}",
-                headers=get_headers()
+                headers=get_headers(),
+                timeout=5
             )
             if response.status_code == 200:
                 data = response.json()
@@ -125,12 +161,15 @@ def main(page: ft.Page):
                 last_update = datetime.now().strftime("%H:%M:%S")
                 switch_control.value = switch_state
                 status_text.value = f"Switch is {'ON' if switch_state else 'OFF'} (Updated: {last_update})"
+                check_connection()
                 page.update()
             else:
                 status_text.value = f"Error getting state: {response.status_code}"
+                check_connection()
                 page.update()
         except Exception as ex:
             status_text.value = f"Error: {str(ex)}"
+            check_connection()
             page.update()
     
     def toggle_switch(e):
@@ -144,7 +183,8 @@ def main(page: ft.Page):
             response = requests.post(
                 f"{current_config['HA_URL']}/api/services/switch/{'turn_on' if new_state else 'turn_off'}",
                 headers=get_headers(),
-                data=json.dumps(service_data)
+                data=json.dumps(service_data),
+                timeout=5
             )
             
             if response.status_code == 200:
@@ -152,13 +192,16 @@ def main(page: ft.Page):
                 last_update = datetime.now().strftime("%H:%M:%S")
                 switch_control.value = switch_state
                 status_text.value = f"Switch is {'ON' if switch_state else 'OFF'} (Updated: {last_update})"
+                check_connection()
                 page.update()
                 refresh_camera(None)
             else:
                 status_text.value = f"Failed to toggle switch: {response.status_code}"
+                check_connection()
                 page.update()
         except Exception as ex:
             status_text.value = f"Error: {str(ex)}"
+            check_connection()
             page.update()
     
     def refresh_camera(e):
@@ -167,6 +210,7 @@ def main(page: ft.Page):
             f"{current_config['HA_URL']}/api/camera_proxy/"
             f"{current_config['CAMERA_ENTITY_ID']}?timestamp={timestamp}"
         )
+        check_connection()
         page.update()
     
     # Create UI components
@@ -208,12 +252,16 @@ def main(page: ft.Page):
         weight=ft.FontWeight.BOLD,
     )
     
-    # App bar with settings button
+    # App bar with settings button and connection status
     page.appbar = ft.AppBar(
         title=ft.Text("Home Assistant ESP32 Controller"),
         center_title=True,
         bgcolor=ft.colors.SURFACE_VARIANT,
-        actions=[settings_button],
+        actions=[
+            connection_icon,
+            refresh_button,
+            settings_button,
+        ],
     )
     
     # Main content
@@ -238,7 +286,8 @@ def main(page: ft.Page):
         )
     )
     
-    # Initial state update
+    # Initial connection check and state update
+    check_connection()
     get_switch_state()
 
 # Run the app
