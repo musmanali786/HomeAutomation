@@ -3,13 +3,15 @@ import requests
 import json
 from datetime import datetime
 import os
+import asyncio
 
 # Default configuration
 DEFAULT_CONFIG = {
     "HA_URL": "http://192.168.100.75:8123",
     "HA_TOKEN": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJhMTJjODNmZmY2YWM0ZTQ2OWE1ZjE1OWIzY2RiN2ZlYyIsImlhdCI6MTc0Mzc0MDI2OSwiZXhwIjoyMDU5MTAwMjY5fQ.s_IXEWBwWR8RDhOV2vEOtdyTchjo_HwPVcs6muTvty4",
     "CAMERA_ENTITY_ID": "camera.esp32_cam_stream",
-    "SWITCH_ENTITY_ID": "switch.espcontrolpanel_gate_remote"
+    "SWITCH_ENTITY_ID": "switch.espcontrolpanel_gate_remote",
+    "PULSE_DURATION": 0.5  # 500ms pulse duration
 }
 
 
@@ -228,10 +230,63 @@ def main(page: ft.Page):
         on_change=toggle_switch,
     )
     
-    toggle_button = ft.ElevatedButton(
-        text="Toggle Switch",
-        on_click=toggle_switch,
-        icon=ft.icons.POWER_SETTINGS_NEW,
+    async def pulse_gate(e):
+        unlock_button.disabled = True
+        unlock_button.text = "Unlocking..."
+        page.update()
+        
+        try:
+            # Turn ON the relay
+            service_data = {"entity_id": current_config["SWITCH_ENTITY_ID"]}
+            response_on = requests.post(
+                f"{current_config['HA_URL']}/api/services/switch/turn_on",
+                headers=get_headers(),
+                data=json.dumps(service_data),
+                timeout=5
+            )
+            
+            if response_on.status_code == 200:
+                status_text.value = "Gate unlocking... (Pulse started)"
+                page.update()
+                
+                # Wait for pulse duration
+                await asyncio.sleep(current_config["PULSE_DURATION"])
+                
+                # Turn OFF the relay
+                response_off = requests.post(
+                    f"{current_config['HA_URL']}/api/services/switch/turn_off",
+                    headers=get_headers(),
+                    data=json.dumps(service_data),
+                    timeout=5
+                )
+                
+                if response_off.status_code == 200:
+                    status_text.value = "Gate unlocked (Pulse completed)"
+                else:
+                    status_text.value = f"Error turning off: {response_off.status_code}"
+            else:
+                status_text.value = f"Error turning on: {response_on.status_code}"
+                
+        except Exception as ex:
+            status_text.value = f"Error: {str(ex)}"
+        finally:
+            unlock_button.disabled = False
+            unlock_button.text = "Unlock Gate"
+            page.update()
+
+    # Single unlock button
+    unlock_button = ft.ElevatedButton(
+        text="Unlock Gate",
+        on_click=pulse_gate,
+        icon=ft.icons.LOCK_OPEN,
+        width=200,
+        height=50,
+        style=ft.ButtonStyle(
+            shape=ft.RoundedRectangleBorder(radius=10),
+            padding=20,
+            bgcolor=ft.colors.BLUE_700,
+            color=ft.colors.WHITE
+        )
     )
     
     refresh_button = ft.IconButton(
@@ -271,15 +326,14 @@ def main(page: ft.Page):
                 camera_view,
                 ft.Divider(height=20),
                 ft.Row(
-                    [switch_control, toggle_button],
+                    [unlock_button],
                     alignment=ft.MainAxisAlignment.CENTER,
-                    spacing=30,
                 ),
                 status_text,
                 ft.ElevatedButton(
-                    "Get Current State",
+                    "Check Gate Status",
                     on_click=lambda e: get_switch_state(),
-                    icon=ft.icons.UPDATE,
+                    icon=ft.icons.REFRESH,
                 ),
             ],
             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
